@@ -17,3 +17,6 @@ next-env.d.ts
 .DS_Store
 *.tsbuildinfo
 npm-debug.log*
+
+# prisma client (run `npm install` or `npm run db:generate` to recreate)
+/src/generated/
