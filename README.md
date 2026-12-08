@@ -4,13 +4,14 @@ A web app for research labs to book shared equipment (microscopes, PCR machines,
 centrifuges) without double-booking, and to log the experiment runs that happen
 during each booking.
 
-> **Status:** early development. The scaffold and database schema are in place;
-> equipment, bookings, auth and UI land in follow-up PRs (see the roadmap below).
+> **Status:** early development. The scaffold, database schema and equipment API
+> are in place; bookings, auth and UI land in follow-up PRs (see the roadmap below).
 
 ## Stack
 
 - [Next.js](https://nextjs.org/) (App Router) + TypeScript in strict mode
 - PostgreSQL 16 via [Prisma](https://www.prisma.io/) 7 (node-postgres driver adapter)
+- [Zod](https://zod.dev/) for request validation
 - [Vitest](https://vitest.dev/) for unit tests and database integration tests
 - ESLint (Next.js core-web-vitals + TypeScript rules) and Prettier
 - GitHub Actions CI: format check, lint, typecheck, tests and production build on
@@ -35,6 +36,31 @@ npm run dev            # http://localhost:3000
 Seed users are `admin@example.com` (lab admin) and `member@example.com`. The seed
 can be re-run at any time; it replaces the demo lab's bookings with fresh ones in
 the coming week.
+
+## API
+
+All routes are JSON. Errors always look like `{ "error": "...", "issues": [...] }`,
+where `issues` (validation failures only) lists `{ path, message }` per field.
+
+| Method   | Route                              | Notes                                                                          |
+| -------- | ---------------------------------- | ------------------------------------------------------------------------------ |
+| `GET`    | `/api/labs/:labSlug/equipment`     | Active equipment by name; `?includeRetired=true` adds retired                  |
+| `POST`   | `/api/labs/:labSlug/equipment`     | `{ name, description?, location? }` → 201                                      |
+| `GET`    | `/api/labs/:labSlug/equipment/:id` | One item, including retired ones                                               |
+| `PATCH`  | `/api/labs/:labSlug/equipment/:id` | Any of `name`, `description`, `location`, `active`; `null` clears a text field |
+| `DELETE` | `/api/labs/:labSlug/equipment/:id` | Retires the item (sets `active: false`)                                        |
+
+Status codes: `400` invalid body or query, `404` unknown lab or equipment (including
+equipment that belongs to a different lab), `409` duplicate name within the lab.
+
+These routes have no authentication yet; login and per-lab roles arrive with the
+auth milestone. Try them against the seeded demo lab:
+
+```bash
+curl localhost:3000/api/labs/demo-lab/equipment
+curl -X POST localhost:3000/api/labs/demo-lab/equipment \
+  -H 'content-type: application/json' -d '{"name": "Plate reader", "location": "Bench 2"}'
+```
 
 ## Scripts
 
@@ -69,7 +95,8 @@ prisma/
 src/
   app/          Next.js routes (App Router)
   lib/          Framework-free logic, unit tested with Vitest
-  server/       Server-only code (database client)
+  app/api/      Route handlers (thin: validate, call server/, respond)
+  server/       Server-only code: database client, data access, HTTP error mapping
   generated/    Prisma client (generated, not committed)
 tests/
   integration/  Tests against a real Postgres
@@ -99,12 +126,26 @@ within a lab, and a user with bookings can't be deleted. Deleting a lab removes 
 equipment, memberships and bookings. `tests/integration/schema.test.ts` covers each
 rule.
 
+**Equipment is retired, not deleted.** Deleting a row would cascade to its bookings
+and erase the record of who used it and when, so `DELETE` sets `active: false`.
+Retired equipment disappears from the default list and can be restored with
+`PATCH { "active": true }`.
+
+**Every lookup is scoped to the lab in the URL.** Equipment is fetched by lab and id
+together, never by id alone, so knowing another lab's equipment id gets you a 404,
+not its data. `tests/integration/equipment-api.test.ts` checks this for read,
+update and retire.
+
+**Duplicate names are caught by the database, not a pre-check.** Checking "is this
+name taken?" before inserting would race with a concurrent request; the unique
+index can't, and its error is mapped to a `409`.
+
 ## Roadmap
 
 1. ~~Scaffold: Next.js, strict TypeScript, lint/format, Vitest, CI~~
 2. ~~Database: Prisma schema (User, Lab, Equipment, Booking), Docker Compose
    Postgres, seed script~~
-3. Equipment CRUD API with Zod validation
+3. ~~Equipment CRUD API with Zod validation~~
 4. Bookings with conflict detection inside a database transaction
 5. Auth.js login and per-lab roles (admin / member)
 6. UI: equipment list, weekly calendar, booking form
