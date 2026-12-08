@@ -18,5 +18,11 @@ export default defineConfig([
       eqeqeq: ["error", "always"],
     },
   },
-  globalIgnores([".next/**", "out/**", "coverage/**", "next-env.d.ts"]),
+  globalIgnores([
+    ".next/**",
+    "out/**",
+    "coverage/**",
+    "next-env.d.ts",
+    "src/generated/**",
+  ]),
 ]);

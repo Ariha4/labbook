@@ -4,50 +4,75 @@ A web app for research labs to book shared equipment (microscopes, PCR machines,
 centrifuges) without double-booking, and to log the experiment runs that happen
 during each booking.
 
-> **Status:** early development. This is the project scaffold; the database,
+> **Status:** early development. The scaffold and database schema are in place;
 > equipment, bookings, auth and UI land in follow-up PRs (see the roadmap below).
 
 ## Stack
 
 - [Next.js](https://nextjs.org/) (App Router) + TypeScript in strict mode
-- [Vitest](https://vitest.dev/) for unit tests
+- PostgreSQL 16 via [Prisma](https://www.prisma.io/) 7 (node-postgres driver adapter)
+- [Vitest](https://vitest.dev/) for unit tests and database integration tests
 - ESLint (Next.js core-web-vitals + TypeScript rules) and Prettier
 - GitHub Actions CI: format check, lint, typecheck, tests and production build on
-  every pull request
+  every pull request, plus a job that migrates and seeds a real Postgres and runs
+  the integration tests against it
 
 ## Getting started
 
-Requires Node.js 22 (see `.nvmrc`; 20.9+ works).
+Requires Node.js 22 (see `.nvmrc`; 20.9+ works) and Docker for the local database.
 
 ```bash
 git clone https://github.com/Ariha4/labbook.git
 cd labbook
-npm install
-npm run dev        # http://localhost:3000
+npm install            # also generates the Prisma client
+cp .env.example .env   # DATABASE_URL for the Compose database
+docker compose up -d   # Postgres 16 on localhost:5432
+npm run db:deploy      # apply migrations
+npm run db:seed        # demo lab, two users, three instruments, a few bookings
+npm run dev            # http://localhost:3000
 ```
+
+Seed users are `admin@example.com` (lab admin) and `member@example.com`. The seed
+can be re-run at any time; it replaces the demo lab's bookings with fresh ones in
+the coming week.
 
 ## Scripts
 
-| Command                | What it does                                  |
-| ---------------------- | --------------------------------------------- |
-| `npm run dev`          | Start the dev server                          |
-| `npm run build`        | Production build                              |
-| `npm run lint`         | ESLint, failing on any warning                |
-| `npm run typecheck`    | `tsc --noEmit`                                |
-| `npm test`             | Run unit tests once                           |
-| `npm run test:watch`   | Run unit tests in watch mode                  |
-| `npm run format`       | Format all files with Prettier                |
-| `npm run format:check` | Check formatting without writing (used in CI) |
+| Command                    | What it does                                          |
+| -------------------------- | ----------------------------------------------------- |
+| `npm run dev`              | Start the dev server                                  |
+| `npm run build`            | Production build                                      |
+| `npm run lint`             | ESLint, failing on any warning                        |
+| `npm run typecheck`        | `tsc --noEmit`                                        |
+| `npm test`                 | Run unit tests once                                   |
+| `npm run test:watch`       | Run unit tests in watch mode                          |
+| `npm run format`           | Format all files with Prettier                        |
+| `npm run format:check`     | Check formatting without writing (used in CI)         |
+| `npm run test:integration` | Database tests (needs Postgres; truncates tables)     |
+| `npm run db:migrate`       | Create and apply a migration after editing the schema |
+| `npm run db:deploy`        | Apply committed migrations                            |
+| `npm run db:seed`          | Load demo data                                        |
+| `npm run db:check`         | Fail if the database and `schema.prisma` differ       |
+| `npm run db:generate`      | Regenerate the Prisma client                          |
 
-CI runs `format:check`, `lint`, `typecheck`, `test` and `build`; run them locally
-before pushing to get the same result.
+CI runs `format:check`, `lint`, `typecheck`, `test` and `build`, and in a second
+job applies the migrations to an empty Postgres, runs `db:check`, seeds twice and
+runs `test:integration`.
 
 ## Project layout
 
 ```
+prisma/
+  schema.prisma Data model (User, Lab, Membership, Equipment, Booking)
+  migrations/   SQL migrations, applied in order
+  seed.ts       Demo data
 src/
   app/          Next.js routes (App Router)
   lib/          Framework-free logic, unit tested with Vitest
+  server/       Server-only code (database client)
+  generated/    Prisma client (generated, not committed)
+tests/
+  integration/  Tests against a real Postgres
 ```
 
 ## Design notes
@@ -61,11 +86,24 @@ allowed. Two ranges overlap exactly when each starts before the other ends. See
 and accept `2026-03-02T09:00Z` or `2026-03-02T09:00-05:00`, so a booking never
 depends on the timezone the server runs in.
 
+**Booking times are stored as `timestamptz`.** Prisma's default `DateTime` column on
+Postgres is `timestamp` without a timezone, which stores a wall-clock reading and
+leaves its meaning up to whoever reads it. Every timestamp column here is
+`timestamptz`, so the database stores the instant and any session sees it in its
+own offset.
+
+**Some rules live in the database, not just the app.** A `CHECK` constraint
+(hand-written in the first migration, since Prisma's schema language can't express
+it) rejects bookings whose end isn't after their start, equipment names are unique
+within a lab, and a user with bookings can't be deleted. Deleting a lab removes its
+equipment, memberships and bookings. `tests/integration/schema.test.ts` covers each
+rule.
+
 ## Roadmap
 
 1. ~~Scaffold: Next.js, strict TypeScript, lint/format, Vitest, CI~~
-2. Database: Prisma schema (User, Lab, Equipment, Booking), Docker Compose Postgres,
-   seed script
+2. ~~Database: Prisma schema (User, Lab, Equipment, Booking), Docker Compose
+   Postgres, seed script~~
 3. Equipment CRUD API with Zod validation
 4. Bookings with conflict detection inside a database transaction
 5. Auth.js login and per-lab roles (admin / member)

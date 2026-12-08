@@ -43,3 +43,47 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  database:
+    name: Migrations, seed and integration tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: labbook
+          POSTGRES_PASSWORD: labbook
+          POSTGRES_DB: labbook
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U labbook -d labbook"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgresql://labbook:labbook@localhost:5432/labbook
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies (also generates the Prisma client)
+        run: npm ci
+
+      - name: Apply migrations to an empty database
+        run: npm run db:deploy
+
+      # Fails if someone edits schema.prisma without committing a migration
+      # (or edits a migration so it no longer matches the schema).
+      - name: Check migrations match the schema
+        run: npm run db:check
+
+      - name: Seed twice (must be idempotent)
+        run: npm run db:seed && npm run db:seed
+
+      - name: Integration tests
+        run: npm run test:integration

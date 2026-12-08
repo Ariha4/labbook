@@ -1,0 +1,85 @@
+// Data model for labbook. Run `npm run db:migrate` after editing this file to
+// create a migration, and commit the migration alongside the change.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum LabRole {
+  ADMIN
+  MEMBER
+}
+
+model User {
+  id          String       @id @default(cuid())
+  email       String       @unique
+  name        String?
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  memberships Membership[]
+  bookings    Booking[]
+}
+
+model Lab {
+  id          String       @id @default(cuid())
+  name        String
+  // URL-safe identifier, e.g. /labs/hernandez-lab
+  slug        String       @unique
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  memberships Membership[]
+  equipment   Equipment[]
+}
+
+// A user's role within one lab. Roles are per lab: the same person can run
+// one lab and be an ordinary member of another.
+model Membership {
+  userId    String
+  labId     String
+  role      LabRole  @default(MEMBER)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lab       Lab      @relation(fields: [labId], references: [id], onDelete: Cascade)
+
+  @@id([userId, labId])
+  @@index([labId])
+}
+
+model Equipment {
+  id          String    @id @default(cuid())
+  labId       String
+  name        String
+  description String?
+  location    String?
+  // Retired equipment stays in the database so past bookings keep their history.
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  lab         Lab       @relation(fields: [labId], references: [id], onDelete: Cascade)
+  bookings    Booking[]
+
+  @@unique([labId, name])
+}
+
+// A reservation of one piece of equipment for the half-open range
+// [startsAt, endsAt). The migration adds a CHECK constraint that endsAt is
+// after startsAt; overlap prevention arrives with the bookings API.
+model Booking {
+  id          String    @id @default(cuid())
+  equipmentId String
+  userId      String
+  startsAt    DateTime  @db.Timestamptz(3)
+  endsAt      DateTime  @db.Timestamptz(3)
+  purpose     String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  equipment   Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  // Restrict: a user who has booked equipment can't be deleted out from under
+  // the lab's booking history.
+  user        User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([equipmentId, startsAt])
+  @@index([userId])
+}
