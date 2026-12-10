@@ -26,7 +26,8 @@ function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-function parseInstant(value: string, label: string): Date {
+/** Parse one ISO 8601 instant, requiring an explicit offset and a real calendar date. */
+export function parseInstant(value: string, label: string): Date {
   const match = ISO_WITH_OFFSET.exec(value);
   if (!match) {
     throw new InvalidTimeRangeError(
