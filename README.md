@@ -4,8 +4,8 @@ A web app for research labs to book shared equipment (microscopes, PCR machines,
 centrifuges) without double-booking, and to log the experiment runs that happen
 during each booking.
 
-> **Status:** early development. The scaffold, database schema and equipment API
-> are in place; bookings, auth and UI land in follow-up PRs (see the roadmap below).
+> **Status:** early development. The scaffold, database schema, equipment API and
+> bookings API are in place; auth and UI land in follow-up PRs (see the roadmap below).
 
 ## Stack
 
@@ -52,6 +52,21 @@ where `issues` (validation failures only) lists `{ path, message }` per field.
 
 Status codes: `400` invalid body or query, `404` unknown lab or equipment (including
 equipment that belongs to a different lab), `409` duplicate name within the lab.
+
+### Bookings
+
+| Method   | Route                                                 | Notes                                                        |
+| -------- | ----------------------------------------------------- | ------------------------------------------------------------ |
+| `GET`    | `/api/labs/:labSlug/equipment/:id/bookings?from=&to=` | Bookings overlapping `[from, to)`, earliest first (≤62 days) |
+| `POST`   | `/api/labs/:labSlug/equipment/:id/bookings`           | `{ userId, startsAt, endsAt, purpose? }` → 201               |
+| `DELETE` | `/api/labs/:labSlug/bookings/:bookingId`              | Cancels an upcoming or in-progress booking → 204             |
+
+Times must include an offset (`Z` or `-05:00`). A booking is at most 7 days long and
+can't start more than 5 minutes in the past. Status codes: `403` the user isn't a
+member of the lab, `409` the slot overlaps another booking (the body's `conflict`
+field gives that booking's id and times), the equipment is retired, or the booking
+has already ended and can't be cancelled. `userId` in the body is a stand-in until
+the auth milestone takes it from the session.
 
 These routes have no authentication yet; login and per-lab roles arrive with the
 auth milestone. Try them against the seeded demo lab:
@@ -136,6 +151,20 @@ together, never by id alone, so knowing another lab's equipment id gets you a 40
 not its data. `tests/integration/equipment-api.test.ts` checks this for read,
 update and retire.
 
+**Overlapping bookings are prevented under a row lock.** Creating a booking runs in
+a transaction that locks the equipment's row (`SELECT ... FOR UPDATE`), checks for an
+overlapping booking, then inserts. A concurrent request for the same equipment waits
+for that lock, so its check sees the first booking and it gets a `409`; without the
+lock both checks could pass before either insert. Requests for different equipment
+don't block each other. `tests/integration/bookings-api.test.ts` fires eight
+overlapping requests at once and expects exactly one to succeed.
+
+**Database sessions run in UTC.** The Prisma driver adapter sends timestamps without
+an offset, so on a Postgres whose default timezone isn't UTC they would be stored as
+the wrong instant (and read back with the same error, hiding it). The client pins
+`TimeZone=UTC` per connection; `tests/integration/timezone.test.ts` checks this
+against a database set to New York time.
+
 **Duplicate names are caught by the database, not a pre-check.** Checking "is this
 name taken?" before inserting would race with a concurrent request; the unique
 index can't, and its error is mapped to a `409`.
@@ -146,7 +175,7 @@ index can't, and its error is mapped to a `409`.
 2. ~~Database: Prisma schema (User, Lab, Equipment, Booking), Docker Compose
    Postgres, seed script~~
 3. ~~Equipment CRUD API with Zod validation~~
-4. Bookings with conflict detection inside a database transaction
+4. ~~Bookings with conflict detection inside a database transaction~~
 5. Auth.js login and per-lab roles (admin / member)
 6. UI: equipment list, weekly calendar, booking form
 7. Experiment run log attached to bookings, with search and filters
