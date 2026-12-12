@@ -26,13 +26,13 @@ const equipmentFields = {
   updatedAt: true,
 } as const;
 
-async function findLabId(db: PrismaClient, labSlug: string): Promise<string> {
+export async function findLabId(db: PrismaClient, labSlug: string): Promise<string> {
   const lab = await db.lab.findUnique({ where: { slug: labSlug }, select: { id: true } });
   if (!lab) throw new NotFoundError("lab not found");
   return lab.id;
 }
 
-async function findScopedEquipmentId(
+export async function findScopedEquipmentId(
   db: PrismaClient,
   labSlug: string,
   equipmentId: string,

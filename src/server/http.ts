@@ -14,6 +14,25 @@ export class NotFoundError extends Error {
   override name = "NotFoundError";
 }
 
+/** Thrown when the caller may not act on this resource (e.g. not a lab member). */
+export class ForbiddenError extends Error {
+  override name = "ForbiddenError";
+}
+
+/**
+ * Thrown when the request is valid but clashes with the current state, such as
+ * a booking that overlaps another. `details` are merged into the response body.
+ */
+export class ConflictError extends Error {
+  override name = "ConflictError";
+  constructor(
+    message: string,
+    readonly details: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+}
+
 /** Thrown when the request itself can't be understood (e.g. malformed JSON). */
 export class BadRequestError extends Error {
   override name = "BadRequestError";
@@ -68,8 +87,14 @@ export function handleRouteError(error: unknown): NextResponse {
   if (error instanceof BadRequestError) {
     return errorResponse(400, error.message);
   }
+  if (error instanceof ForbiddenError) {
+    return errorResponse(403, error.message);
+  }
   if (error instanceof NotFoundError) {
     return errorResponse(404, error.message);
+  }
+  if (error instanceof ConflictError) {
+    return NextResponse.json({ ...error.details, error: error.message }, { status: 409 });
   }
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     // Unique constraint violation. The database is the source of truth here: an
