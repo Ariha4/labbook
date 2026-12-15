@@ -10,6 +10,16 @@ export default defineConfig({
     // Replaces (not extends) the unit-test glob, so `npm test` stays DB-free.
     include: ["tests/integration/**/*.test.ts"],
     setupFiles: ["dotenv/config"],
+    env: {
+      ...base.test?.env,
+      AUTH_URL: "http://localhost:3000",
+      AUTH_SECRET: "test-only-secret",
+      AUTH_GITHUB_ID: "test-client-id",
+      AUTH_GITHUB_SECRET: "test-client-secret",
+    },
+    // next-auth imports "next/server" without a file extension, which Next's
+    // bundler and Vite resolve but plain Node doesn't. Let Vite process it.
+    server: { deps: { inline: ["next-auth"] } },
     // All files share one database; run them one at a time.
     fileParallelism: false,
   },

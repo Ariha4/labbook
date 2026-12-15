@@ -16,12 +16,43 @@ enum LabRole {
 }
 
 model User {
-  id          String       @id @default(cuid())
-  email       String       @unique
-  name        String?
-  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
-  memberships Membership[]
-  bookings    Booking[]
+  id            String       @id @default(cuid())
+  email         String       @unique
+  name          String?
+  // Filled in by Auth.js: emailVerified by email login, image by GitHub.
+  emailVerified DateTime?    @db.Timestamptz(3)
+  image         String?
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+  memberships   Membership[]
+  bookings      Booking[]
+  accounts      Account[]
+  sessions      Session[]
+}
+
+// A login method linked to a user, e.g. their GitHub account. Auth.js looks
+// people up by this pair rather than by email, which can change. OAuth tokens
+// are deliberately not stored (see src/auth.ts).
+model Account {
+  provider          String
+  providerAccountId String
+  type              String
+  userId            String
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, providerAccountId])
+  @@index([userId])
+}
+
+// One signed-in browser. The cookie holds only sessionToken, so deleting the row
+// signs that browser out immediately.
+model Session {
+  sessionToken String   @id
+  userId       String
+  expires      DateTime @db.Timestamptz(3)
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model Lab {
