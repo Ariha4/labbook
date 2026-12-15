@@ -4,13 +4,15 @@ A web app for research labs to book shared equipment (microscopes, PCR machines,
 centrifuges) without double-booking, and to log the experiment runs that happen
 during each booking.
 
-> **Status:** early development. The scaffold, database schema, equipment API and
-> bookings API are in place; auth and UI land in follow-up PRs (see the roadmap below).
+> **Status:** early development. The database schema, equipment and bookings APIs and
+> GitHub login are in place. The API doesn't check who is calling yet; per-lab roles and
+> the UI land in follow-up PRs (see the roadmap below).
 
 ## Stack
 
 - [Next.js](https://nextjs.org/) (App Router) + TypeScript in strict mode
 - PostgreSQL 16 via [Prisma](https://www.prisma.io/) 7 (node-postgres driver adapter)
+- [Auth.js](https://authjs.dev/) 5 (beta) for GitHub login with database sessions
 - [Zod](https://zod.dev/) for request validation
 - [Vitest](https://vitest.dev/) for unit tests and database integration tests
 - ESLint (Next.js core-web-vitals + TypeScript rules) and Prettier
@@ -26,16 +28,21 @@ Requires Node.js 22 (see `.nvmrc`; 20.9+ works) and Docker for the local databas
 git clone https://github.com/Ariha4/labbook.git
 cd labbook
 npm install            # also generates the Prisma client
-cp .env.example .env   # DATABASE_URL for the Compose database
+cp .env.example .env   # DATABASE_URL works as is; see below for login
 docker compose up -d   # Postgres 16 on localhost:5432
 npm run db:deploy      # apply migrations
 npm run db:seed        # demo lab, two users, three instruments, a few bookings
 npm run dev            # http://localhost:3000
 ```
 
-Seed users are `admin@example.com` (lab admin) and `member@example.com`. The seed
-can be re-run at any time; it replaces the demo lab's bookings with fresh ones in
-the coming week.
+To sign in, create a [GitHub OAuth app](https://github.com/settings/developers) with
+the callback URL `http://localhost:3000/api/auth/callback/github`, then put its id and
+secret in `.env` along with an `AUTH_SECRET` (`openssl rand -base64 33`). A new account
+belongs to no lab.
+
+Seed users are `admin@example.com` (lab admin) and `member@example.com`. They own the
+demo bookings but have no login. The seed can be re-run at any time; it replaces the
+demo lab's bookings with fresh ones in the coming week.
 
 ## API
 
@@ -66,10 +73,9 @@ can't start more than 5 minutes in the past. Status codes: `403` the user isn't 
 member of the lab, `409` the slot overlaps another booking (the body's `conflict`
 field gives that booking's id and times), the equipment is retired, or the booking
 has already ended and can't be cancelled. `userId` in the body is a stand-in until
-the auth milestone takes it from the session.
+the API checks sessions.
 
-These routes have no authentication yet; login and per-lab roles arrive with the
-auth milestone. Try them against the seeded demo lab:
+These routes don't check the session yet; that arrives with per-lab roles. Try them against the seeded demo lab:
 
 ```bash
 curl localhost:3000/api/labs/demo-lab/equipment
@@ -104,10 +110,11 @@ runs `test:integration`.
 
 ```
 prisma/
-  schema.prisma Data model (User, Lab, Membership, Equipment, Booking)
+  schema.prisma Data model (users and logins, labs, equipment, bookings)
   migrations/   SQL migrations, applied in order
   seed.ts       Demo data
 src/
+  auth.ts       Auth.js configuration (GitHub login, database sessions)
   app/          Next.js routes (App Router)
   lib/          Framework-free logic, unit tested with Vitest
   app/api/      Route handlers (thin: validate, call server/, respond)
@@ -151,6 +158,16 @@ together, never by id alone, so knowing another lab's equipment id gets you a 40
 not its data. `tests/integration/equipment-api.test.ts` checks this for read,
 update and retire.
 
+**Sessions are database rows, not JWTs.** A signed JWT would save a query per request
+but stay valid until it expires. Deleting a session row signs that browser out on its
+next request.
+
+**GitHub access tokens aren't stored.** Labbook only needs GitHub to say who someone is,
+so the token is dropped after login. People are matched by GitHub account id, so changing
+their GitHub email doesn't create a second user. A first login whose email already
+belongs to another user is refused, not merged. `tests/integration/auth.test.ts` runs
+the whole flow with GitHub's servers stubbed.
+
 **Overlapping bookings are prevented under a row lock.** Creating a booking runs in
 a transaction that locks the equipment's row (`SELECT ... FOR UPDATE`), checks for an
 overlapping booking, then inserts. A concurrent request for the same equipment waits
@@ -176,7 +193,8 @@ index can't, and its error is mapped to a `409`.
    Postgres, seed script~~
 3. ~~Equipment CRUD API with Zod validation~~
 4. ~~Bookings with conflict detection inside a database transaction~~
-5. Auth.js login and per-lab roles (admin / member)
+5. ~~Auth.js login with GitHub~~, then per-lab roles (admin / member) enforced on
+   every API route
 6. UI: equipment list, weekly calendar, booking form
 7. Experiment run log attached to bookings, with search and filters
 8. Playwright end-to-end tests in CI
