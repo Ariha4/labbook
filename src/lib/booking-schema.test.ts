@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { createBookingSchema, listBookingsQuerySchema } from "./booking-schema";
 
 const valid = {
-  userId: "user_1",
   startsAt: "2026-03-02T09:00:00Z",
   endsAt: "2026-03-02T10:00:00Z",
 };
@@ -48,10 +47,10 @@ describe("createBookingSchema", () => {
     expect(issuePaths({ ...valid, endsAt: "2026-03-09T09:01:00Z" })).toEqual(["endsAt"]);
   });
 
-  it("rejects unknown keys and a missing userId", () => {
+  it("rejects unknown keys, including a userId to book on someone else's behalf", () => {
     expect(issuePaths({ ...valid, equipmentId: "x" })).toEqual([""]);
-    const { userId: _userId, ...noUser } = valid;
-    expect(issuePaths(noUser)).toEqual(["userId"]);
+    // The booker is the signed-in user; a body that names one is refused, not ignored.
+    expect(issuePaths({ ...valid, userId: "user_2" })).toEqual([""]);
   });
 });
 
