@@ -14,7 +14,12 @@ export class NotFoundError extends Error {
   override name = "NotFoundError";
 }
 
-/** Thrown when the caller may not act on this resource (e.g. not a lab member). */
+/** Thrown when nobody is signed in. */
+export class UnauthorizedError extends Error {
+  override name = "UnauthorizedError";
+}
+
+/** Thrown when the caller is in the lab but their role doesn't allow the action. */
 export class ForbiddenError extends Error {
   override name = "ForbiddenError";
 }
@@ -86,6 +91,9 @@ export function handleRouteError(error: unknown): NextResponse {
   }
   if (error instanceof BadRequestError) {
     return errorResponse(400, error.message);
+  }
+  if (error instanceof UnauthorizedError) {
+    return errorResponse(401, error.message);
   }
   if (error instanceof ForbiddenError) {
     return errorResponse(403, error.message);
