@@ -8,15 +8,27 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import * as collection from "@/app/api/labs/[labSlug]/equipment/route";
 import * as item from "@/app/api/labs/[labSlug]/equipment/[equipmentId]/route";
 import { getDb } from "@/server/db";
+import { apiRequest, sessionCookieFor } from "./session-helpers";
 
 const db = getDb();
+/** Session of an admin of both labs. Who may do what is tested in authorization.test.ts. */
+let adminCookie: string;
 
 beforeEach(async () => {
   await db.$executeRawUnsafe(
     'TRUNCATE "Booking", "Equipment", "Membership", "Lab", "User" RESTART IDENTITY CASCADE',
   );
-  await db.lab.create({ data: { name: "Test Lab", slug: "test-lab" } });
-  await db.lab.create({ data: { name: "Other Lab", slug: "other-lab" } });
+  const admin = await db.user.create({ data: { email: "admin@example.com" } });
+  for (const slug of ["test-lab", "other-lab"]) {
+    await db.lab.create({
+      data: {
+        name: slug,
+        slug,
+        memberships: { create: { userId: admin.id, role: "ADMIN" } },
+      },
+    });
+  }
+  adminCookie = await sessionCookieFor(db, admin.id);
 });
 
 afterAll(async () => {
@@ -25,17 +37,8 @@ afterAll(async () => {
 
 const BASE = "http://localhost/api/labs";
 
-function request(method: string, path: string, body?: unknown): Request {
-  return new Request(`${BASE}${path}`, {
-    method,
-    headers: { "content-type": "application/json" },
-    body:
-      body === undefined
-        ? undefined
-        : typeof body === "string"
-          ? body
-          : JSON.stringify(body),
-  });
+function request(method: string, path: string, body?: unknown) {
+  return apiRequest(method, `${BASE}${path}`, { body, cookie: adminCookie });
 }
 
 function labCtx(labSlug: string) {

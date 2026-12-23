@@ -1,40 +1,37 @@
 import { NextResponse } from "next/server";
 import { updateEquipmentSchema } from "@/lib/equipment-schema";
+import { requireLabPermission } from "@/server/authz";
 import { getDb } from "@/server/db";
 import { getEquipment, retireEquipment, updateEquipment } from "@/server/equipment";
-import { handleRouteError, readJson } from "@/server/http";
+import { readJson } from "@/server/http";
+import { withUser } from "@/server/session";
 
-interface Context {
-  params: Promise<{ labSlug: string; equipmentId: string }>;
-}
+type Params = { labSlug: string; equipmentId: string };
 
-/** GET /api/labs/:labSlug/equipment/:equipmentId (includes retired equipment) */
-export async function GET(_request: Request, { params }: Context) {
-  try {
-    const { labSlug, equipmentId } = await params;
-    return NextResponse.json(await getEquipment(getDb(), labSlug, equipmentId));
-  } catch (error) {
-    return handleRouteError(error);
-  }
-}
+/** GET /api/labs/:labSlug/equipment/:equipmentId (any lab member; includes retired) */
+export const GET = withUser<Params>(
+  async (_request, { labSlug, equipmentId }, userId) => {
+    const db = getDb();
+    const { labId } = await requireLabPermission(db, labSlug, userId, "lab:read");
+    return NextResponse.json(await getEquipment(db, labId, equipmentId));
+  },
+);
 
-/** PATCH /api/labs/:labSlug/equipment/:equipmentId */
-export async function PATCH(request: Request, { params }: Context) {
-  try {
-    const { labSlug, equipmentId } = await params;
+/** PATCH /api/labs/:labSlug/equipment/:equipmentId (lab admins) */
+export const PATCH = withUser<Params>(
+  async (request, { labSlug, equipmentId }, userId) => {
+    const db = getDb();
+    const { labId } = await requireLabPermission(db, labSlug, userId, "equipment:manage");
     const input = updateEquipmentSchema.parse(await readJson(request));
-    return NextResponse.json(await updateEquipment(getDb(), labSlug, equipmentId, input));
-  } catch (error) {
-    return handleRouteError(error);
-  }
-}
+    return NextResponse.json(await updateEquipment(db, labId, equipmentId, input));
+  },
+);
 
-/** DELETE /api/labs/:labSlug/equipment/:equipmentId (retires; see retireEquipment) */
-export async function DELETE(_request: Request, { params }: Context) {
-  try {
-    const { labSlug, equipmentId } = await params;
-    return NextResponse.json(await retireEquipment(getDb(), labSlug, equipmentId));
-  } catch (error) {
-    return handleRouteError(error);
-  }
-}
+/** DELETE /api/labs/:labSlug/equipment/:equipmentId (lab admins; retires, see retireEquipment) */
+export const DELETE = withUser<Params>(
+  async (_request, { labSlug, equipmentId }, userId) => {
+    const db = getDb();
+    const { labId } = await requireLabPermission(db, labSlug, userId, "equipment:manage");
+    return NextResponse.json(await retireEquipment(db, labId, equipmentId));
+  },
+);

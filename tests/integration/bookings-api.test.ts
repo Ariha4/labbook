@@ -8,6 +8,7 @@ import * as collection from "@/app/api/labs/[labSlug]/equipment/[equipmentId]/bo
 import * as item from "@/app/api/labs/[labSlug]/bookings/[bookingId]/route";
 import { getDb } from "@/server/db";
 import { atOffset, nextMondayUtc } from "@/lib/week";
+import { apiRequest, sessionCookieFor } from "./session-helpers";
 
 const db = getDb();
 // Always in the future, so the "no past bookings" rule never trips by accident.
@@ -25,6 +26,8 @@ function inOffset(iso: string, hours: number): string {
 }
 
 let userId: string;
+/** Session of userId, an ordinary member of test-lab. */
+let cookie: string;
 let microscopeId: string;
 let pcrId: string;
 
@@ -41,6 +44,7 @@ beforeEach(async () => {
   });
   const pcr = await db.equipment.create({ data: { labId: lab.id, name: "PCR" } });
   userId = user.id;
+  cookie = await sessionCookieFor(db, user.id);
   microscopeId = microscope.id;
   pcrId = pcr.id;
 });
@@ -52,12 +56,11 @@ afterAll(async () => {
 function book(
   startsAt: string,
   endsAt: string,
-  { equipmentId = microscopeId, labSlug = "test-lab", user = userId } = {},
+  { equipmentId = microscopeId, labSlug = "test-lab" } = {},
 ) {
-  const request = new Request(`http://localhost/api/labs/${labSlug}/x/bookings`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ userId: user, startsAt, endsAt }),
+  const request = apiRequest("POST", `http://localhost/api/labs/${labSlug}/x/bookings`, {
+    body: { startsAt, endsAt },
+    cookie,
   });
   return collection.POST(request, { params: Promise.resolve({ labSlug, equipmentId }) });
 }
@@ -69,7 +72,7 @@ async function bookOk(startsAt: string, endsAt: string) {
 }
 
 function cancel(bookingId: string, labSlug = "test-lab") {
-  return item.DELETE(new Request("http://localhost", { method: "DELETE" }), {
+  return item.DELETE(apiRequest("DELETE", "http://localhost/x", { cookie }), {
     params: Promise.resolve({ labSlug, bookingId }),
   });
 }
@@ -130,13 +133,9 @@ describe("POST .../equipment/:equipmentId/bookings", () => {
     expect(await db.booking.count()).toBe(1);
   });
 
-  it("refuses retired equipment, past start times and non-members", async () => {
+  it("refuses retired equipment and past start times", async () => {
     const pastStart = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     expect((await book(pastStart, at(1))).status).toBe(400);
-
-    const outsider = await db.user.create({ data: { email: "eve@example.com" } });
-    const res = await book(at(9), at(10), { user: outsider.id });
-    expect(res.status).toBe(403);
 
     await db.equipment.update({ where: { id: microscopeId }, data: { active: false } });
     expect((await book(at(9), at(10))).status).toBe(409);
@@ -152,7 +151,7 @@ describe("POST .../equipment/:equipmentId/bookings", () => {
 describe("GET .../equipment/:equipmentId/bookings", () => {
   function list(from: string, to: string, equipmentId = microscopeId) {
     const url = `http://localhost/x?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
-    return collection.GET(new Request(url), {
+    return collection.GET(apiRequest("GET", url, { cookie }), {
       params: Promise.resolve({ labSlug: "test-lab", equipmentId }),
     });
   }

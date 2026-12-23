@@ -56,9 +56,6 @@ function checkRange(
 
 export const createBookingSchema = z
   .strictObject({
-    // Stand-in for the signed-in user until the auth milestone, which will take
-    // this from the session instead of trusting the request body.
-    userId: z.string().trim().min(1, "userId is required"),
     startsAt: instant("startsAt"),
     endsAt: instant("endsAt"),
     purpose: z

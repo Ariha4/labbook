@@ -1,7 +1,8 @@
 /**
  * Equipment data access. Route handlers stay thin and call these functions.
  *
- * Every query is scoped by the lab's slug as well as the equipment id. Looking
+ * Callers pass the id of a lab the user has already been authorized for (see
+ * authz.ts), and every query is scoped by that lab as well as the equipment id. Looking
  * equipment up by id alone would let anyone who learns an id from another lab
  * read or edit it through this lab's URL (an "insecure direct object
  * reference"). Equipment from another lab is reported as not found, the same as
@@ -26,18 +27,11 @@ const equipmentFields = {
   updatedAt: true,
 } as const;
 
-export async function findLabId(db: PrismaClient, labSlug: string): Promise<string> {
-  const lab = await db.lab.findUnique({ where: { slug: labSlug }, select: { id: true } });
-  if (!lab) throw new NotFoundError("lab not found");
-  return lab.id;
-}
-
 export async function findScopedEquipmentId(
   db: PrismaClient,
-  labSlug: string,
+  labId: string,
   equipmentId: string,
 ): Promise<string> {
-  const labId = await findLabId(db, labSlug);
   const item = await db.equipment.findFirst({
     where: { id: equipmentId, labId },
     select: { id: true },
@@ -48,10 +42,9 @@ export async function findScopedEquipmentId(
 
 export async function listEquipment(
   db: PrismaClient,
-  labSlug: string,
+  labId: string,
   { includeRetired }: ListEquipmentQuery,
 ) {
-  const labId = await findLabId(db, labSlug);
   return db.equipment.findMany({
     where: { labId, ...(includeRetired ? {} : { active: true }) },
     orderBy: { name: "asc" },
@@ -59,31 +52,26 @@ export async function listEquipment(
   });
 }
 
-export async function getEquipment(
-  db: PrismaClient,
-  labSlug: string,
-  equipmentId: string,
-) {
-  const id = await findScopedEquipmentId(db, labSlug, equipmentId);
+export async function getEquipment(db: PrismaClient, labId: string, equipmentId: string) {
+  const id = await findScopedEquipmentId(db, labId, equipmentId);
   return db.equipment.findUniqueOrThrow({ where: { id }, select: equipmentFields });
 }
 
 export async function createEquipment(
   db: PrismaClient,
-  labSlug: string,
+  labId: string,
   input: CreateEquipmentInput,
 ) {
-  const labId = await findLabId(db, labSlug);
   return db.equipment.create({ data: { ...input, labId }, select: equipmentFields });
 }
 
 export async function updateEquipment(
   db: PrismaClient,
-  labSlug: string,
+  labId: string,
   equipmentId: string,
   input: UpdateEquipmentInput,
 ) {
-  const id = await findScopedEquipmentId(db, labSlug, equipmentId);
+  const id = await findScopedEquipmentId(db, labId, equipmentId);
   return db.equipment.update({ where: { id }, data: input, select: equipmentFields });
 }
 
@@ -94,10 +82,10 @@ export async function updateEquipment(
  */
 export async function retireEquipment(
   db: PrismaClient,
-  labSlug: string,
+  labId: string,
   equipmentId: string,
 ) {
-  const id = await findScopedEquipmentId(db, labSlug, equipmentId);
+  const id = await findScopedEquipmentId(db, labId, equipmentId);
   return db.equipment.update({
     where: { id },
     data: { active: false },

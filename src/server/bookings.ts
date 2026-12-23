@@ -11,7 +11,9 @@
  */
 import type { PrismaClient } from "@/generated/prisma/client";
 import type { CreateBookingInput, ListBookingsQuery } from "@/lib/booking-schema";
-import { findLabId, findScopedEquipmentId } from "./equipment";
+import { canCancelBooking } from "@/lib/permissions";
+import type { LabAccess } from "./authz";
+import { findScopedEquipmentId } from "./equipment";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "./http";
 
 /** Fields returned to API clients. */
@@ -29,18 +31,22 @@ const bookingFields = {
  * booking the instrument they've just sat down at. */
 export const START_GRACE_MS = 5 * 60 * 1000;
 
+/**
+ * Book equipment for the signed-in user. `access` comes from requireMembership,
+ * so the booking is always made in the caller's own name: there is no way to
+ * book on someone else's behalf by sending their id.
+ */
 export async function createBooking(
   db: PrismaClient,
-  labSlug: string,
+  { labId, userId }: LabAccess,
   equipmentId: string,
   input: CreateBookingInput,
   now: Date = new Date(),
 ) {
-  const { userId, startsAt, endsAt, purpose } = input;
+  const { startsAt, endsAt, purpose } = input;
   if (startsAt.getTime() < now.getTime() - START_GRACE_MS) {
     throw new BadRequestError("bookings can't start in the past");
   }
-  const labId = await findLabId(db, labSlug);
 
   return db.$transaction(async (tx) => {
     // Lab-scoped, like every equipment lookup, and held until commit.
@@ -51,12 +57,6 @@ export async function createBooking(
     if (!equipment) throw new NotFoundError("equipment not found");
     // Checked under the lock, so the equipment can't be retired mid-booking.
     if (!equipment.active) throw new ConflictError("equipment is retired");
-
-    const member = await tx.membership.findUnique({
-      where: { userId_labId: { userId, labId } },
-      select: { userId: true },
-    });
-    if (!member) throw new ForbiddenError("user is not a member of this lab");
 
     // Half-open ranges overlap when each starts before the other ends (see
     // rangesOverlap in lib/time-range.ts). Back-to-back bookings don't match.
@@ -81,11 +81,11 @@ export async function createBooking(
 /** Bookings of one piece of equipment that overlap [from, to), earliest first. */
 export async function listBookings(
   db: PrismaClient,
-  labSlug: string,
+  labId: string,
   equipmentId: string,
   { from, to }: ListBookingsQuery,
 ) {
-  const id = await findScopedEquipmentId(db, labSlug, equipmentId);
+  const id = await findScopedEquipmentId(db, labId, equipmentId);
   return db.booking.findMany({
     where: { equipmentId: id, startsAt: { lt: to }, endsAt: { gt: from } },
     orderBy: { startsAt: "asc" },
@@ -94,20 +94,24 @@ export async function listBookings(
 }
 
 /**
- * Cancel an upcoming or in-progress booking. Bookings that have already ended
- * are the lab's record of who used what, so they can't be cancelled.
+ * Cancel an upcoming or in-progress booking: your own, or anyone's if you're a
+ * lab admin. Bookings that have already ended are the lab's record of who used
+ * what, so they can't be cancelled.
  */
 export async function cancelBooking(
   db: PrismaClient,
-  labSlug: string,
+  access: LabAccess,
   bookingId: string,
   now: Date = new Date(),
 ) {
   const booking = await db.booking.findFirst({
-    where: { id: bookingId, equipment: { lab: { slug: labSlug } } },
-    select: { id: true, endsAt: true },
+    where: { id: bookingId, equipment: { labId: access.labId } },
+    select: { id: true, userId: true, endsAt: true },
   });
   if (!booking) throw new NotFoundError("booking not found");
+  if (!canCancelBooking(access, booking.userId)) {
+    throw new ForbiddenError("only lab admins can cancel other people's bookings");
+  }
   if (booking.endsAt.getTime() <= now.getTime()) {
     throw new ConflictError("bookings that have ended can't be cancelled");
   }
