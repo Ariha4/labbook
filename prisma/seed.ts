@@ -94,6 +94,23 @@ async function main() {
   console.log(
     `Seeded "${lab.name}": ${users.length} users, ${equipment.length} instruments, 3 bookings`,
   );
+
+  // The demo users have no login. To use the API as yourself, sign in with GitHub
+  // once, then re-run the seed with SEED_ADMIN_EMAIL set to your GitHub email.
+  const yourEmail = process.env.SEED_ADMIN_EMAIL?.trim();
+  if (yourEmail) {
+    const you = await db.user.findUnique({ where: { email: yourEmail } });
+    if (!you) {
+      console.log(`No user with email ${yourEmail} yet: sign in once, then re-run.`);
+      return;
+    }
+    await db.membership.upsert({
+      where: { userId_labId: { userId: you.id, labId: lab.id } },
+      update: { role: LabRole.ADMIN },
+      create: { userId: you.id, labId: lab.id, role: LabRole.ADMIN },
+    });
+    console.log(`${yourEmail} is now an admin of "${lab.name}"`);
+  }
 }
 
 main()

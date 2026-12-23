@@ -4,9 +4,9 @@ A web app for research labs to book shared equipment (microscopes, PCR machines,
 centrifuges) without double-booking, and to log the experiment runs that happen
 during each booking.
 
-> **Status:** early development. The database schema, equipment and bookings APIs and
-> GitHub login are in place. The API doesn't check who is calling yet; per-lab roles and
-> the UI land in follow-up PRs (see the roadmap below).
+> **Status:** early development. The database schema, equipment and bookings APIs,
+> GitHub login and per-lab roles are in place. The UI lands in follow-up PRs (see the
+> roadmap below).
 
 ## Stack
 
@@ -38,7 +38,12 @@ npm run dev            # http://localhost:3000
 To sign in, create a [GitHub OAuth app](https://github.com/settings/developers) with
 the callback URL `http://localhost:3000/api/auth/callback/github`, then put its id and
 secret in `.env` along with an `AUTH_SECRET` (`openssl rand -base64 33`). A new account
-belongs to no lab.
+belongs to no lab, so after signing in once at `/api/auth/signin`, make yourself an admin
+of the demo lab:
+
+```bash
+SEED_ADMIN_EMAIL=you@example.com npm run db:seed   # the email on your GitHub account
+```
 
 Seed users are `admin@example.com` (lab admin) and `member@example.com`. They own the
 demo bookings but have no login. The seed can be re-run at any time; it replaces the
@@ -46,40 +51,45 @@ demo lab's bookings with fresh ones in the coming week.
 
 ## API
 
-All routes are JSON. Errors always look like `{ "error": "...", "issues": [...] }`,
+All routes are JSON and need a signed-in session (the Auth.js session cookie).
+Errors always look like `{ "error": "...", "issues": [...] }`,
 where `issues` (validation failures only) lists `{ path, message }` per field.
 
-| Method   | Route                              | Notes                                                                          |
-| -------- | ---------------------------------- | ------------------------------------------------------------------------------ |
-| `GET`    | `/api/labs/:labSlug/equipment`     | Active equipment by name; `?includeRetired=true` adds retired                  |
-| `POST`   | `/api/labs/:labSlug/equipment`     | `{ name, description?, location? }` → 201                                      |
-| `GET`    | `/api/labs/:labSlug/equipment/:id` | One item, including retired ones                                               |
-| `PATCH`  | `/api/labs/:labSlug/equipment/:id` | Any of `name`, `description`, `location`, `active`; `null` clears a text field |
-| `DELETE` | `/api/labs/:labSlug/equipment/:id` | Retires the item (sets `active: false`)                                        |
+| Method   | Route                              | Notes                                                                         |
+| -------- | ---------------------------------- | ----------------------------------------------------------------------------- |
+| `GET`    | `/api/labs/:labSlug/equipment`     | Active equipment by name; `?includeRetired=true` adds retired                 |
+| `POST`   | `/api/labs/:labSlug/equipment`     | Admin. `{ name, description?, location? }` → 201                              |
+| `GET`    | `/api/labs/:labSlug/equipment/:id` | One item, including retired ones                                              |
+| `PATCH`  | `/api/labs/:labSlug/equipment/:id` | Admin. Any of `name`, `description`, `location`, `active`; `null` clears text |
+| `DELETE` | `/api/labs/:labSlug/equipment/:id` | Admin. Retires the item (sets `active: false`)                                |
 
-Status codes: `400` invalid body or query, `404` unknown lab or equipment (including
-equipment that belongs to a different lab), `409` duplicate name within the lab.
+Status codes: `400` invalid body or query, `401` not signed in, `403` a member trying
+an admin-only action, `404` unknown lab, a lab you don't belong to, or equipment that
+doesn't exist or belongs to a different lab, `409` duplicate name within the lab.
 
 ### Bookings
 
 | Method   | Route                                                 | Notes                                                        |
 | -------- | ----------------------------------------------------- | ------------------------------------------------------------ |
 | `GET`    | `/api/labs/:labSlug/equipment/:id/bookings?from=&to=` | Bookings overlapping `[from, to)`, earliest first (≤62 days) |
-| `POST`   | `/api/labs/:labSlug/equipment/:id/bookings`           | `{ userId, startsAt, endsAt, purpose? }` → 201               |
+| `POST`   | `/api/labs/:labSlug/equipment/:id/bookings`           | `{ startsAt, endsAt, purpose? }` → 201, booked as you        |
 | `DELETE` | `/api/labs/:labSlug/bookings/:bookingId`              | Cancels an upcoming or in-progress booking → 204             |
 
 Times must include an offset (`Z` or `-05:00`). A booking is at most 7 days long and
-can't start more than 5 minutes in the past. Status codes: `403` the user isn't a
-member of the lab, `409` the slot overlaps another booking (the body's `conflict`
-field gives that booking's id and times), the equipment is retired, or the booking
-has already ended and can't be cancelled. `userId` in the body is a stand-in until
-the API checks sessions.
+can't start more than 5 minutes in the past. Any member can book, always in their own
+name (a body with a `userId` is rejected), and can cancel their own bookings; admins can
+cancel anyone's. Status codes: `403` cancelling someone else's booking as a member,
+`409` the slot overlaps another booking (the body's `conflict` field gives that
+booking's id and times), the equipment is retired, or the booking has already ended and
+can't be cancelled.
 
-These routes don't check the session yet; that arrives with per-lab roles. Try them against the seeded demo lab:
+To try the API with curl, sign in in the browser, copy the `authjs.session-token`
+cookie from the developer tools, and send it along:
 
 ```bash
-curl localhost:3000/api/labs/demo-lab/equipment
-curl -X POST localhost:3000/api/labs/demo-lab/equipment \
+COOKIE='authjs.session-token=...'
+curl -b "$COOKIE" localhost:3000/api/labs/demo-lab/equipment
+curl -b "$COOKIE" -X POST localhost:3000/api/labs/demo-lab/equipment \
   -H 'content-type: application/json' -d '{"name": "Plate reader", "location": "Bench 2"}'
 ```
 
@@ -118,7 +128,8 @@ src/
   app/          Next.js routes (App Router)
   lib/          Framework-free logic, unit tested with Vitest
   app/api/      Route handlers (thin: validate, call server/, respond)
-  server/       Server-only code: database client, data access, HTTP error mapping
+  server/       Server-only code: database client, data access, sessions and
+                authorization, HTTP error mapping
   generated/    Prisma client (generated, not committed)
 tests/
   integration/  Tests against a real Postgres
@@ -182,6 +193,19 @@ the wrong instant (and read back with the same error, hiding it). The client pin
 `TimeZone=UTC` per connection; `tests/integration/timezone.test.ts` checks this
 against a database set to New York time.
 
+**Who may do what is one small, pure function.** `src/lib/permissions.ts` maps each
+role to the actions it allows (members read the lab and book; admins also manage
+equipment and cancel other people's bookings), and every route asks it before doing
+anything. Roles are per lab, so running one lab gives no rights in another. A signed-in
+user outside a lab gets the same `404` as for a lab that doesn't exist, so the API
+doesn't reveal which labs are real; a member who tries an admin action gets `403`.
+`tests/integration/authorization.test.ts` calls every route signed out, as an outsider,
+as a member and as an admin.
+
+**Bookings are made in the caller's own name.** The booking's user comes from the
+session, never the request body, so a member can't book (or later be blamed for a
+booking) as someone else.
+
 **Duplicate names are caught by the database, not a pre-check.** Checking "is this
 name taken?" before inserting would race with a concurrent request; the unique
 index can't, and its error is mapped to a `409`.
@@ -193,8 +217,8 @@ index can't, and its error is mapped to a `409`.
    Postgres, seed script~~
 3. ~~Equipment CRUD API with Zod validation~~
 4. ~~Bookings with conflict detection inside a database transaction~~
-5. ~~Auth.js login with GitHub~~, then per-lab roles (admin / member) enforced on
-   every API route
+5. ~~Auth.js login with GitHub, then per-lab roles (admin / member) enforced on every
+   API route~~
 6. UI: equipment list, weekly calendar, booking form
 7. Experiment run log attached to bookings, with search and filters
 8. Playwright end-to-end tests in CI
